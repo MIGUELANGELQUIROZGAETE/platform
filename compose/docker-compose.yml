@@ -1,0 +1,68 @@
+# Plano de herramientas del laboratorio. Uso: docker compose up -d (con .env junto a este archivo).
+name: lab
+
+include:
+  - jenkins.yml
+
+services:
+  postgres-tools:
+    image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${SONAR_DB_NAME}
+      POSTGRES_USER: ${SONAR_DB_USER}
+      POSTGRES_PASSWORD: ${SONAR_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      # PostgreSQL 18+ guarda los datos en un subdirectorio versionado de /var/lib/postgresql
+      - postgres-tools-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+
+  sonarqube:
+    image: sonarqube:26.11.0.134175-community@sha256:4eb61cc5067dd4a764d137f15b0dcb8df2d774858e63c36cab20a0e90892fcd9
+    restart: unless-stopped
+    depends_on:
+      postgres-tools:
+        condition: service_healthy
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://postgres-tools:5432/${SONAR_DB_NAME}
+      SONAR_JDBC_USERNAME: ${SONAR_DB_USER}
+      SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD}
+      # Elasticsearch embebido no puede usar mmap sobre el disco de Docker Desktop
+      SONAR_SEARCH_JAVAADDITIONALOPTS: -Dnode.store.allow_mmap=false
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - sonarqube-data:/opt/sonarqube/data
+      - sonarqube-extensions:/opt/sonarqube/extensions
+      - sonarqube-logs:/opt/sonarqube/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/api/system/status | grep -q '\"status\":\"UP\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+    mem_limit: 4g
+
+  zot:
+    image: ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - ./zot/config.json:/etc/zot/config.json:ro
+      - zot-data:/var/lib/registry
+    mem_limit: 256m
+
+volumes:
+  postgres-tools-data:
+  sonarqube-data:
+  sonarqube-extensions:
+  sonarqube-logs:
+  zot-data:

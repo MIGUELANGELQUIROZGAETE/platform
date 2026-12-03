@@ -1,0 +1,83 @@
+# Namespace de los agentes efímeros de Jenkins (ADR-0005) y el acceso mínimo que
+# necesita el plugin kubernetes para crearlos desde el controlador en Compose.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ci-agents
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jenkins
+  namespace: ci-agents
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: jenkins-agents
+  namespace: ci-agents
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/exec", "pods/log"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: jenkins-agents
+  namespace: ci-agents
+subjects:
+  - kind: ServiceAccount
+    name: jenkins
+    namespace: ci-agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: jenkins-agents
+---
+# Token de larga duración: el controlador está fuera del cluster y no puede renovar tokens proyectados.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: jenkins-token
+  namespace: ci-agents
+  annotations:
+    kubernetes.io/service-account.name: jenkins
+type: kubernetes.io/service-account-token
+---
+# Un build a la vez. El pod trae un contenedor por herramienta (9) y la cuota suma los límites de todos;
+# como solo uno trabaja a la vez, el uso real es el de la herramienta más pesada (~3 GB).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: ci-agents
+  namespace: ci-agents
+spec:
+  hard:
+    pods: "2"
+    requests.cpu: "4"
+    requests.memory: 4Gi
+    limits.cpu: "12"
+    limits.memory: 12Gi
+---
+# Valores por defecto para que la cuota no rechace contenedores sin resources (p. ej. el jnlp).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: ci-agents
+  namespace: ci-agents
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        cpu: 500m
+        memory: 512Mi
+      max:
+        cpu: "4"
+        memory: 4Gi

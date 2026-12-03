@@ -1,0 +1,36 @@
+# Cachés de los builds (viven más que los pods efímeros de ci-agents).
+# RWO con la StorageClass por defecto (hostpath en Docker Desktop): basta porque corre un build a la vez.
+# Para refrescar una caché: kubectl -n ci-agents delete pvc <nombre> y volver a aplicar este archivo.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ci-cache-trivy
+  namespace: ci-agents
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ci-cache-maven
+  namespace: ci-agents
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+# Binario de Opengrep y reglas base (fijados por versión/SHA en resources/lab/opengrep/scan.sh).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ci-cache-tools
+  namespace: ci-agents
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

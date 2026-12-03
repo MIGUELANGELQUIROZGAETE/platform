@@ -1,0 +1,43 @@
+name: lab
+
+services:
+  jenkins:
+    build: ../jenkins
+    container_name: lab-jenkins
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - ../jenkins/casc:/var/jenkins_conf/casc:ro
+    env_file: jenkins.env
+    environment:
+      # -XX:MaxRAMPercentage: heap = 50% del límite del contenedor
+      JAVA_OPTS: -Djenkins.install.runSetupWizard=false -XX:MaxRAMPercentage=50
+      CASC_JENKINS_CONFIG: /var/jenkins_conf/casc
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/login"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+  # Relay de webhooks de GitHub (smee.io): Jenkins sigue sin exponerse. Se activa con --profile webhooks.
+  smee:
+    # smee-client 5.x recorta la barra final del destino y Jenkins responde 302 a /github-webhook/ (el POST se vuelve GET); por eso 4.4.3
+    profiles: ["webhooks"]
+    image: node:24-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+    env_file: smee.env
+    command:
+      - sh
+      - -c
+      - npm install -g --no-audit --no-fund smee-client@4.4.3 && exec smee --url "$$SMEE_URL" --target http://jenkins:8080/github-webhook/
+    depends_on:
+      jenkins:
+        condition: service_healthy
+    mem_limit: 256m
+    restart: unless-stopped
+
+volumes:
+  jenkins_home:

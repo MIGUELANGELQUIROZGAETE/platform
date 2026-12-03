@@ -1,0 +1,7 @@
+# Secretos y estado local: nunca se versionan
+.env
+*.env
+*.tfstate
+*.tfstate.*
+.terraform/
+*.key

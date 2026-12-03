@@ -1,0 +1,169 @@
+jenkins:
+  systemMessage: "CI/CD lab: configurado por JCasC (repos/platform/jenkins/casc). No editar desde la UI."
+  # El controlador no ejecuta builds: todo corre en pods efímeros de ci-agents.
+  numExecutors: 0
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "${JENKINS_ADMIN_ID}"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  clouds:
+    - kubernetes:
+        name: "k8s"
+        # Nombre que presenta el certificado del API server de Docker Desktop (host.docker.internal no está en su SAN).
+        serverUrl: "https://kubernetes.docker.internal:6443"
+        serverCertificate: "${K8S_CA_CERT}"
+        credentialsId: "k8s-sa-token"
+        namespace: "ci-agents"
+        # Los pods alcanzan al controlador (en Compose) por el puerto publicado en el host.
+        jenkinsUrl: "http://host.docker.internal:8081"
+        webSocket: true
+        containerCapStr: "1"
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: "k8s-sa-token"
+              description: "Token del ServiceAccount jenkins en ci-agents"
+              secret: "${K8S_SA_TOKEN}"
+          - string:
+              scope: GLOBAL
+              id: "sonar-token"
+              description: "Token de análisis de SonarQube"
+              secret: "${SONAR_TOKEN}"
+          - usernamePassword:
+              scope: GLOBAL
+              id: "github-pat"
+              description: "PAT fine-grained de GitHub (lectura de los repos de sistema)"
+              username: "MIGUELANGELQUIROZGAETE"
+              password: "${GITHUB_PAT}"
+          - string:
+              scope: GLOBAL
+              id: "github-webhook-secret"
+              description: "Secreto compartido de los webhooks de GitHub"
+              secret: "${GITHUB_WEBHOOK_SECRET}"
+
+unclassified:
+  location:
+    url: "http://localhost:8081/"
+  sonarGlobalConfiguration:
+    installations:
+      - name: "sonarqube"
+        serverUrl: "http://host.docker.internal:9000"
+        credentialsId: "sonar-token"
+  gitHubPluginConfig:
+    # Los webhooks llegan por smee.io; Jenkins no crea ni borra hooks en GitHub.
+    hookSecretConfigs:
+      - credentialsId: "github-webhook-secret"
+    configs:
+      - name: "GitHub"
+        manageHooks: false
+  globalLibraries:
+    libraries:
+      - name: "platform"
+        defaultVersion: "v1"
+        implicit: false
+        allowVersionOverride: true
+        retriever:
+          modernSCM:
+            scm:
+              git:
+                remote: "https://github.com/MIGUELANGELQUIROZGAETE/pipeline-library.git"
+
+jobs:
+  - script: |
+      pipelineJob('spike-hello-k8s') {
+        description('Spike S3: un agente kubernetes efímero ejecuta un comando.')
+        definition {
+          cps {
+            sandbox(true)
+            script('''
+            pipeline {
+                agent {
+                    kubernetes {
+                        yaml """
+            apiVersion: v1
+            kind: Pod
+            spec:
+              containers:
+              - name: jnlp
+                image: jenkins/inbound-agent:3396.ve02b_5cde31b_2-5-jdk21@sha256:38be636e3564556ded40bf0a1bcac52fd5c10e18e45997094cb4819e7bef6234
+                resources:
+                  limits:
+                    cpu: 500m
+                    memory: 512Mi
+              - name: busybox
+                image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+                command: [cat]
+                tty: true
+                resources:
+                  limits:
+                    cpu: 100m
+                    memory: 64Mi
+            """
+                    }
+                }
+
+                options {
+                    timeout(time: 5, unit: 'MINUTES')
+                    timestamps()
+                    buildDiscarder(logRotator(numToKeepStr: '10'))
+                }
+
+                stages {
+                    stage('Hello') {
+                        steps {
+                            container('busybox') {
+                                sh 'echo "hello from pod $(hostname)"'
+                            }
+                        }
+                    }
+                }
+            }
+            ''')
+          }
+        }
+      }
+  # Los repos pueden no existir todavía: el escaneo falla en el job, pero no afecta al arranque.
+  - script: |
+      ["deployment-control", "order-control", "report-service", "legacy-billing", "legacy-etl"].each { repo ->
+        multibranchPipelineJob(repo) {
+          description("Multibranch pipeline de " + repo)
+          branchSources {
+            branchSource {
+              source {
+                github {
+                  id(repo)
+                  configuredByUrl(false)
+                  repoOwner("MIGUELANGELQUIROZGAETE")
+                  repository(repo)
+                  repositoryUrl("https://github.com/MIGUELANGELQUIROZGAETE/" + repo)
+                  credentialsId("github-pat")
+                  traits {
+                    // 3 = todas las ramas; PR de origen: 1 = merge con la rama destino
+                    gitHubBranchDiscovery { strategyId(3) }
+                    gitHubPullRequestDiscovery { strategyId(1) }
+                  }
+                }
+              }
+            }
+          }
+          factory {
+            workflowBranchProjectFactory { scriptPath("Jenkinsfile") }
+          }
+          triggers {
+            // Respaldo del webhook
+            periodicFolderTrigger { interval("15m") }
+          }
+          orphanedItemStrategy {
+            discardOldItems { numToKeep(3) }
+          }
+        }
+      }
