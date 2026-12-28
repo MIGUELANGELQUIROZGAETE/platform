@@ -61,7 +61,7 @@ spec:
     requests.cpu: "4"
     requests.memory: 4Gi
     limits.cpu: "12"
-    limits.memory: 12Gi
+    limits.memory: 13Gi
 ---
 # Valores por defecto para que la cuota no rechace contenedores sin resources (p. ej. el jnlp).
 apiVersion: v1
